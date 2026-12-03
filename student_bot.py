@@ -31,6 +31,7 @@ async def run(url, name):
                 my_id = None
                 my_uid = None
                 last_tick = -1
+                last_game_id = None
                 async for raw in ws:
                     msg = json.loads(raw)
                     if msg.get('type') == 'welcome':
@@ -42,7 +43,14 @@ async def run(url, name):
                     elif msg.get('type') == 'state' and my_id is not None:
                         if not msg['running'] or msg['tick'] <= last_tick or (msg.get('mode') == 'time_attack' and msg.get('active_turn') != my_uid):
                             continue
+                        if msg.get('game_id') != last_game_id:
+                            last_game_id = msg.get('game_id')
+                            print('New game:', last_game_id, msg['width'], 'x', msg['height'])
+                            # Clear any learned wall map here when building an advanced bot.
                         last_tick = msg['tick']
+                        me = next((p for p in msg['players'] if p['id'] == my_id), None)
+                        if me is None or me.get('x', -1) < 0:
+                            continue  # Not selected for this game; keep connection open.
                         move = choose_move(msg, my_id)
                         if move not in ('up','down','left','right','none'):
                             move = 'none'

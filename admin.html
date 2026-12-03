@@ -1,8 +1,22 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garbage Collectors — Manager</title><style>
 :root{color-scheme:dark;background:#091623;color:#f0f6fa;font:15px system-ui}*{box-sizing:border-box}body{margin:0;padding:22px}.wrap{max-width:1320px;margin:auto}h1{margin:0 0 8px}h2{margin:0 0 12px;font-size:18px}.muted{color:#a4bbca}a{color:#6ee3c9}.panel{background:#142636;border:1px solid #3d566a;border-radius:14px;padding:18px;margin:16px 0}.controls{display:flex;gap:9px;flex-wrap:wrap;align-items:center}button{border:0;background:#32d0a8;color:#09251f;padding:11px 16px;border-radius:9px;font-weight:750;cursor:pointer}button.secondary{background:#3b566a;color:white}button.danger{background:#b95453;color:white}button:disabled{opacity:.45;cursor:not-allowed}input,textarea,select{color:white;background:#0a1724;border:1px solid #536f81;border-radius:9px;padding:10px;font:inherit}input[type=password]{min-width:260px}input[type=number]{width:120px}.position-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}.position-grid .slot{display:flex;gap:8px;align-items:center;background:#0b1e2d;padding:9px;border-radius:9px}.slot input{width:65px}.slot strong{min-width:55px}@media(max-width:550px){.position-grid{grid-template-columns:1fr}}label{display:flex;flex-direction:column;gap:5px;color:#c0d1db;font-size:13px}fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:15px}textarea{width:100%;min-height:360px;white-space:pre;font:15px/1.45 ui-monospace,monospace;letter-spacing:1px;resize:vertical}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:17px}canvas{width:100%;max-width:650px;max-height:650px;touch-action:none;cursor:crosshair;border-radius:10px;display:block;image-rendering:pixelated}.error{color:#ffadad;min-height:25px}.good{color:#8fedd1}small{color:#a8c1d0;line-height:1.5;display:block;margin-top:7px}.leaderboard{width:100%;border-collapse:collapse}.leaderboard th{text-align:left;color:#a6c6d2}.leaderboard th,.leaderboard td{padding:9px;border-bottom:1px solid #294354}.leaderboard td:nth-child(n+2),.leaderboard th:nth-child(n+2){text-align:right}@media(max-width:750px){.layout{grid-template-columns:1fr}body{padding:12px}}
- .brushes{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.brushes button{background:#334e62;color:white;padding:9px 12px;border:2px solid transparent}.brushes button.chosen{border-color:#6be5be;background:#1c625e}.brushes button[data-brush="wall"]{color:#d1dce6}.brushes button[data-brush="garbage"]{color:#ffdf78}.brushes button[data-brush^="spawn"]{color:#88d8ff}.status-line{font-size:13px;color:#95e5ce;min-height:18px} </style></head><body><div class="wrap"><p><a href="/">← Back to competition</a></p><h1>⚙ Garbage Collectors Manager</h1><p class="muted">Admin-only controls. Your password stays in this page's connection and is never shown to students.</p>
+ .brushes{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.brushes button{background:#334e62;color:white;padding:9px 12px;border:2px solid transparent}.brushes button.chosen{border-color:#6be5be;background:#1c625e}.brushes button[data-brush="wall"]{color:#d1dce6}.brushes button[data-brush="garbage"]{color:#ffdf78}.brushes button[data-brush^="spawn"]{color:#88d8ff} .tournament-queue{display:grid;gap:10px;margin:14px 0}.tournament-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:11px;border:1px solid #466276;border-radius:10px;background:#0d2030}.tournament-row .info{flex:1;min-width:190px}.tournament-picks{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}.tournament-picks label{display:flex;flex-direction:row;align-items:center;gap:4px}.tournament-picks input{width:auto}.tournament-controls{display:flex;gap:7px;flex-wrap:wrap}.status-line{font-size:13px;color:#95e5ce;min-height:18px} </style></head><body><div class="wrap"><p><a href="/">← Back to competition</a></p><h1>⚙ Garbage Collectors Manager</h1><p class="muted">Admin-only controls. Your password stays in this page's connection and is never shown to students.</p>
 <div class="panel"><h2>Authorize manager</h2><div class="controls"><input id="password" type="password" placeholder="ADMIN_PASSWORD" aria-label="Manager password" autocomplete="off"><button id="login">Log in</button><button id="logout" class="secondary" disabled>Disconnect</button><span id="connection" class="muted">Not connected</span></div><div id="feedback" class="error"></div></div>
 <div id="manager" hidden><div class="panel"><h2>Game controls</h2><div class="controls"><button id="start">▶ Start / Resume</button><button id="pause" class="secondary">Ⅱ Pause</button><button id="reset" class="danger">↻ Reset round</button><strong id="state">Paused</strong><span class="muted">Tick: <b id="tick">0</b> · Garbage: <b id="garbage">0</b></span></div><small>Reset starts a fresh paused round, clears scores, and disconnects student bots so they can rejoin. Saving settings also resets the round.</small></div>
+<section class="panel" id="tournament-panel">
+<h2>🏆 Tournament organizer</h2>
+<p class="muted">Set up a series of games, each with its own map and settings. All four student bots must connect before starting. Their WebSocket connections stay open between games. There is a 30-second intermission between games.</p>
+<div class="controls"><strong id="tourstatus">Lobby</strong><span id="tourconnected" class="muted">0 / 4 students connected</span><button id="tourstart">▶ Start tournament</button><button id="tourpause" class="secondary">Pause</button><button id="tourresume" class="secondary">Resume</button><button id="tourcancel" class="danger">Cancel (keep connections)</button></div>
+<div id="tournext" class="muted" style="margin-top:10px"></div>
+<h2 style="margin-top:20px">Build game queue</h2>
+<p class="muted">Edit a board using the map editor below, select its game mode and duration, then add it to the queue. Use Load to edit a queued game, then Update. Each queued game stores its own copy of the map, starting spawns and settings.</p>
+<div class="controls"><label>Game name<input id="tourname" maxlength="45" value="Game 1" placeholder="e.g. Round 1 — Maze"></label><label>Who plays<select id="tourplayers"><option value="4">All 4 players</option><option value="2">1 vs 1 — choose two</option></select></label></div>
+<div id="tourpicks" class="tournament-picks"></div>
+<div id="tourteams" hidden><strong>Red team — choose two player numbers</strong><div id="tourred" class="tournament-picks"></div><small>The other two are assigned to the Blue team. Team settings only apply to 2v2.</small></div>
+<div class="controls"><button id="touradd">＋ Add game from editor</button><button id="tourupdate" class="secondary" disabled>Update selected game</button><button id="tourclearselect" class="secondary">Clear selection</button><button id="toursave" class="secondary">Save queue to server</button></div>
+<div id="tourqueue" class="tournament-queue"><p class="muted">No games configured.</p></div>
+<small>Only teacher controls can inspect queued maps. Students receive the active board dimensions, player/garbage positions, mode and tournament standings, but never wall coordinates or unpublished maps.</small>
+</section>
 <div class="layout"><section class="panel"><h2>Game settings</h2><fieldset><label>Ticks per second<input id="tps" type="number" min="1" max="50" step="1"></label><label>Garbage interval (seconds)<input id="spawn" type="number" min="0.2" max="120" step="0.2"></label><label>Maximum garbage<input id="cap" type="number" min="1" max="50" step="1"></label><label>Built-in random bots<input id="bots" type="number" min="0" max="4" step="1"></label></fieldset><h2 style="margin-top:25px">Competition format</h2><fieldset><label>Game mode<select id="mode"><option value="ffa">Free for All</option><option value="2v2">2 vs 2 (red / blue)</option><option value="time_attack">Time Attack (sequential)</option></select></label><label>Round duration (seconds)<input id="duration" type="number" min="1" max="86400" step="1"></label></fieldset><small>FFA and 2v2 stop after the chosen duration. Time Attack gives each player a separate run on the same starting garbage, in shuffled order, until they collect it all. No garbage respawns.</small><h2 style="margin-top:22px">Player starting positions</h2><div id="positions" class="position-grid"></div><small>Four unique empty cells, one per numbered player slot (1–4). Coordinates must be inside the current board. Built-in random bots also use these slots. The map preview shows these start markers when the round has not begun.</small><h2 style="margin-top:25px">Map editor</h2>
 <p class="muted">Choose width and height independently, from 5 to 20. Use the brush to paint cells on the map to the right. Spawn brushes assign a unique starting position to that numbered player.</p>
 <div class="controls"><label>Width<input id="width" type="number" min="5" max="20" value="20"></label><label>Height<input id="height" type="number" min="5" max="20" value="20"></label><button id="generate" class="secondary">🎲 Generate random board</button><button id="resize" class="secondary">Resize board</button></div>
@@ -15,6 +29,7 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id),canvas=$('board'),ctx=canvas.getContext('2d');
 let ws=null,authorized=false,live=null,editor=null,dirty=false,painting=false,brush='wall';
+let tournamentDraft=[],editingTournament=-1,tournamentSavedSignature='',tournamentQueueDirty=false;
 const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/admin-ws';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function say(msg,good=false){$('feedback').textContent=msg||'';$('feedback').className=good?'good':'error'}
@@ -29,10 +44,10 @@ function validateEditor(){let w=editor.grid[0].length,h=editor.grid.length,posit
 function connect(){if(ws)ws.close();say('');const pass=$('password').value;if(!pass)return say('Enter manager password');const socket=new WebSocket(url);ws=socket;$('connection').textContent='Connecting…';socket.onopen=()=>{if(ws!==socket)return;socket.send(JSON.stringify({type:'auth',password:pass}));$('password').value=''};socket.onmessage=e=>{if(ws!==socket)return;let s;try{s=JSON.parse(e.data)}catch{return}if(s.type==='error')return say(s.message);if(s.type==='admin_state'){if(!authorized){authorize(true);say('Manager authorized',true)}render(s)}};socket.onclose=e=>{if(ws!==socket)return;ws=null;authorize(false);if(e.code!==1000)say(e.reason||'Access denied / connection lost')};socket.onerror=()=>say('Unable to reach server')}
 function send(data){if(!authorized||!ws||ws.readyState!==1)return say('Log in first');ws.send(JSON.stringify(data))}
 function render(s){const first=!live;const configChanged=live&&(s.map!==live.map||JSON.stringify(s.start_positions)!==JSON.stringify(live.start_positions));live=s;
-$('tick').textContent=s.tick;$('garbage').textContent=s.remaining;$('state').textContent=s.running?'● Running':s.finished?'Finished':'Ⅱ Paused';$('start').disabled=!!s.running;$('pause').disabled=!s.running;$('save').disabled=!!s.running;
+$('tick').textContent=s.tick;$('garbage').textContent=s.remaining;$('state').textContent=s.running?'● Running':s.finished?'Finished':'Ⅱ Paused';$('start').disabled=!!s.running;$('pause').disabled=!s.running;$('save').disabled=!!s.running||s.tournament?.phase!=='idle';
 if(first||(!dirty&&configChanged)){makeEditor(s.map,s.start_positions);positionInputs();}
 if(first||(!dirty&&document.activeElement.tagName!=='INPUT'&&document.activeElement.tagName!=='SELECT')){for(const [id,value] of Object.entries({tps:s.tps,spawn:s.spawn_seconds,cap:s.max_garbage,bots:s.random_bots,mode:s.mode,duration:s.duration_seconds}))$(id).value=value;}
-$('leaders').replaceChildren();for(const p of s.leaderboard){const tr=document.createElement('tr');for(const [i,v] of [p.name+' ('+(p.connected?'Player '+p.id:'Former Player '+(p.last_id??'?'))+')',p.score,p.idle_ticks].entries()){const td=document.createElement('td');td.textContent=v;if(i===0)td.style.color=p.color||'#f0f6fa';tr.append(td)}$('leaders').append(tr)}paint()}
+renderTournament(s);$('leaders').replaceChildren();for(const p of s.leaderboard){const tr=document.createElement('tr');for(const [i,v] of [p.name+' ('+(p.connected?'Player '+p.id:'Former Player '+(p.last_id??'?'))+')',p.score,p.idle_ticks].entries()){const td=document.createElement('td');td.textContent=v;if(i===0)td.style.color=p.color||'#f0f6fa';tr.append(td)}$('leaders').append(tr)}paint()}
 function paint(){if(!editor)return;const grid=editor.grid,h=grid.length,w=grid[0].length,cell=36;canvas.width=cell*w;canvas.height=cell*h;canvas.style.width=Math.floor(Math.min(650,canvas.parentElement.clientWidth-36,650*w/h))+'px';const edited=dirty||!live||editor.grid.map(r=>r.join('')).join('\n')!==live.map;
 const displayedGarbage=edited?grid.flatMap((r,y)=>r.flatMap((v,x)=>v==='2'?[[x,y]]:[])):live.garbage;
 for(let y=0;y<h;y++)for(let x=0;x<w;x++){ctx.fillStyle=grid[y][x]==='1'?'#788999':'#234638';ctx.fillRect(x*cell+1,y*cell+1,cell-2,cell-2)}
@@ -60,8 +75,84 @@ const spawnSet=new Set(positions.map(([x,y])=>x+','+y));const free=[];for(let y=
 const total=Math.min(Number($('cap').value)||1,Math.max(1,Math.round(w*h*.08)),free.length);for(let i=0;i<total;i++){const [x,y]=free[i];grid[y][x]='2'}editor={grid,positions};positionInputs();mark();say('Random connected board created. Save to apply.',true)}
 for(let i=0;i<4;i++){const slot=document.createElement('div');slot.className='slot';slot.innerHTML='<strong>Player '+(i+1)+'</strong><label>X <input type="number" min="0" max="19" id="pos'+2*i+'"></label><label>Y <input type="number" min="0" max="19" id="pos'+(2*i+1)+'"></label>';$('positions').append(slot)}
 for(let i=0;i<8;i++)$('pos'+i).onchange=()=>{if(!editor)return;const positions=inputsToPositions();const n=Math.floor(i/2),[x,y]=positions[n],h=editor.grid.length,w=editor.grid[0].length;if(x<0||y<0||x>=w||y>=h||!Number.isInteger(x)||!Number.isInteger(y)){positionInputs();return say('Spawn outside board bounds')}if(positions.some((p,j)=>j!==n&&p[0]===x&&p[1]===y)){positionInputs();return say('Player spawns must be different')}editor.grid[y][x]='0';editor.positions=positions;mark()};
+
+function chosenPlayers(){return [...document.querySelectorAll('[data-tour-player]:checked')].map(x=>Number(x.value)).sort()}
+function refreshTournamentPicks(){
+ const mode=$('mode').value,teams=mode==='2v2',two=$('tourplayers').value==='2';
+ if(teams){$('tourplayers').value='4';$('tourplayers').disabled=true}else $('tourplayers').disabled=false;
+ $('tourteams').hidden=!teams;
+ const preserve=chosenPlayers();
+ $('tourpicks').replaceChildren();
+ for(let i=1;i<=4;i++){
+  const lbl=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.dataset.tourPlayer='';cb.value=i;cb.checked=teams||(!two||(preserve.length===2?preserve.includes(i):i<=2));cb.disabled=teams||!two;
+  lbl.append(cb,document.createTextNode('Player '+i));$('tourpicks').append(lbl)
+ }
+}
+function readTournamentGame(){
+ if(!editor)throw Error('Log in before building a tournament');
+ validateEditor();
+ const ids=$('mode').value==='2v2'?[1,2,3,4]:$('tourplayers').value==='4'?[1,2,3,4]:chosenPlayers();
+ if(ids.length!==2&&ids.length!==4)throw Error('Choose exactly two players for 1v1');
+ const red=[...document.querySelectorAll('[data-tour-red]:checked')].map(e=>Number(e.value)).sort();
+ if($('mode').value==='2v2'&&red.length!==2)throw Error('Choose exactly two players for the Red team');
+ return {name:$('tourname').value.trim()||'Game '+(tournamentDraft.length+1),mode:$('mode').value,
+    players:ids,red:$('mode').value==='2v2'?red:[],
+    map:editor.grid.map(r=>r.join('')).join('\n'),start_positions:editor.positions.map(p=>[...p]),
+    tps:Number($('tps').value),spawn_seconds:Number($('spawn').value),
+    max_garbage:Number($('cap').value),duration_seconds:Number($('duration').value)}
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderTournamentQueue(){
+ $('tourqueue').replaceChildren();
+ for(let i=0;i<tournamentDraft.length;i++){
+  const g=tournamentDraft[i],row=document.createElement('div');row.className='tournament-row';
+  const text=document.createElement('div');text.className='info';const names={'ffa':'Free for All','2v2':'2v2','time_attack':'Time Attack'};
+  text.innerHTML='<b>'+(i+1)+'. '+escapeHtml(g.name)+'</b><div class="muted">'+names[g.mode]+' · '+(g.mode==='time_attack'?'per-player limit ':'duration ')+g.duration_seconds+'s · Players '+g.players.join(', ')+' · '+g.map.split('\n')[0].length+'×'+g.map.split('\n').length+(g.mode==='2v2'?' · Red: '+g.red.join(', '):'')+'</div>';
+  row.append(text);
+  const actions=[['Load',()=>loadTournamentGame(i)],['↑',()=>reorder(i,-1)],['↓',()=>reorder(i,1)],['Remove',()=>{tournamentDraft.splice(i,1);tournamentQueueDirty=true;renderTournamentQueue()}]];
+  for(const [label,fn] of actions){const b=document.createElement('button');b.className='secondary';b.textContent=label;b.onclick=fn;row.append(b)}
+  $('tourqueue').append(row)
+ }
+ if(!tournamentDraft.length){const p=document.createElement('p');p.className='muted';p.textContent='No games yet. Add the current board to begin.';$('tourqueue').append(p)}
+}
+function reorder(i,d){const j=i+d;if(j<0||j>=tournamentDraft.length)return;[tournamentDraft[i],tournamentDraft[j]]=[tournamentDraft[j],tournamentDraft[i]];tournamentQueueDirty=true;editingTournament=-1;renderTournamentQueue()}
+function loadTournamentGame(i){const g=tournamentDraft[i];editingTournament=i;
+ makeEditor(g.map,g.start_positions);positionInputs();dirty=true;
+ for(const [id,v] of Object.entries({mode:g.mode,duration:g.duration_seconds,tps:g.tps,cap:g.max_garbage,spawn:g.spawn_seconds}))$(id).value=v;
+ $('tourname').value=g.name;$('tourplayers').value=g.players.length===2?'2':'4';refreshTournamentPicks();
+ for(const el of document.querySelectorAll('[data-tour-player]'))el.checked=g.players.includes(Number(el.value));
+ for(const el of document.querySelectorAll('[data-tour-red]'))el.checked=g.red.includes(Number(el.value));
+ $('tourupdate').disabled=false;say('Loaded game '+(i+1)+' into editor; Update selected game when done.',true)
+}
+function renderTournament(s){const t=s.tournament||{};
+ $('tourstatus').textContent=({idle:'Lobby',playing:'Game running',intermission:'Intermission',completed:'Tournament finished'})[t.phase]||'Lobby';
+ $('tourconnected').textContent=s.players.filter(p=>p.connected&&p.kind==='student').length+' / 4 students connected';
+ $('tourstart').disabled=t.phase!=='idle'||!s.tournament_games?.length||s.players.filter(p=>p.connected&&p.kind==='student').length!==4;
+ $('tourpause').disabled=!['playing','intermission'].includes(t.phase)||t.paused;
+ $('tourresume').disabled=!t.paused;
+ $('tourcancel').disabled=t.phase==='idle';
+ $('tournext').textContent=t.phase==='intermission'&&t.next?'Next: '+t.next.name+' ('+t.next.mode+', '+t.next.duration_seconds+'s) in '+Math.ceil(t.intermission_seconds)+' seconds':
+  t.phase==='playing'&&t.current?'Now playing: '+t.current.name+' — Game '+t.game_number+'/'+t.total_games:
+  t.phase==='completed'?'Tournament completed — standings are final.':'Save a game queue and connect four students to start.';
+ const inProgress=['playing','intermission'].includes(t.phase);
+ for(const id of ['touradd','tourupdate','tourclearselect','toursave'])$(id).disabled=inProgress;
+ const signature=JSON.stringify(s.tournament_games||[]);
+ if(!tournamentQueueDirty&&signature!==tournamentSavedSignature){tournamentDraft=JSON.parse(signature);tournamentSavedSignature=signature;renderTournamentQueue()}
+ if(tournamentQueueDirty&&s.tournament_games?.length===tournamentDraft.length&&s.tournament_games.every((g,i)=>g.name===tournamentDraft[i].name&&g.mode===tournamentDraft[i].mode&&g.map===tournamentDraft[i].map&&JSON.stringify(g.players)===JSON.stringify(tournamentDraft[i].players))){tournamentSavedSignature=signature;tournamentQueueDirty=false;tournamentDraft=JSON.parse(signature);renderTournamentQueue();say('Tournament queue saved',true)}
+}
+for(let i=1;i<=4;i++){const lbl=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.dataset.tourRed='';cb.value=i;cb.checked=i<=2;lbl.append(cb,document.createTextNode('Player '+i));$('tourred').append(lbl)}
+$('mode').addEventListener('change',refreshTournamentPicks);$('tourplayers').addEventListener('change',refreshTournamentPicks);refreshTournamentPicks();
+$('touradd').onclick=()=>{try{if(tournamentDraft.length>=30)throw Error('At most 30 games');tournamentDraft.push(readTournamentGame());tournamentQueueDirty=true;renderTournamentQueue();say('Game added. Save queue to server before starting.',true)}catch(e){say(e.message)}};
+$('tourupdate').onclick=()=>{try{if(editingTournament<0)throw Error('Load a game first');tournamentDraft[editingTournament]=readTournamentGame();tournamentQueueDirty=true;renderTournamentQueue();say('Game updated — save queue to server.',true)}catch(e){say(e.message)}};
+$('tourclearselect').onclick=()=>{editingTournament=-1;$('tourupdate').disabled=true;say('Editing a new game now',true)};
+$('toursave').onclick=()=>{if(!tournamentDraft.length)return say('Add at least one game first');send({type:'tournament_set',games:tournamentDraft})};
+$('tourstart').onclick=()=>send({type:'tournament_start'});
+$('tourpause').onclick=()=>send({type:'tournament_pause'});
+$('tourresume').onclick=()=>send({type:'tournament_resume'});
+$('tourcancel').onclick=()=>{if(confirm('Cancel this tournament? Bots remain connected, but current results and points will be cleared when a new tournament starts.'))send({type:'tournament_cancel'})};
+
 $('generate').onclick=generate;$('resize').onclick=resize;$('applytext').onclick=()=>{try{const grid=parse($('map').value);editor.grid=grid;$('width').value=grid[0].length;$('height').value=grid.length;mark();say('Text applied to preview',true)}catch(e){say(e.message)}};
 $('login').onclick=connect;$('password').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});$('logout').onclick=()=>{if(ws)ws.close(1000);ws=null;authorize(false);say('Logged out')};$('start').onclick=()=>send({type:'start'});$('pause').onclick=()=>send({type:'pause'});$('reset').onclick=()=>{if(confirm('Reset round and disconnect students?'))send({type:'reset'})};$('skip').onclick=()=>send({type:'skip_trial'});$('preview').onclick=()=>{paint();say('Preview updated',true)};
-$('save').onclick=()=>{if(!editor)return;try{validateEditor()}catch(e){return say(e.message)}if(!confirm('Save board and settings? This resets the round and disconnects students.'))return;send({type:'configure',map:editor.grid.map(row=>row.join('')).join('\n'),start_positions:editor.positions,tps:Number($('tps').value),spawn_seconds:Number($('spawn').value),max_garbage:Number($('cap').value),random_bots:Number($('bots').value),mode:$('mode').value,duration_seconds:Number($('duration').value)});dirty=false};
+$('save').onclick=()=>{if(!editor)return;try{validateEditor()}catch(e){return say(e.message)}if(!confirm('Save standalone settings? This resets the round and disconnects students. For tournament games, use Add / Update and Save queue instead.'))return;send({type:'configure',map:editor.grid.map(row=>row.join('')).join('\n'),start_positions:editor.positions,tps:Number($('tps').value),spawn_seconds:Number($('spawn').value),max_garbage:Number($('cap').value),random_bots:Number($('bots').value),mode:$('mode').value,duration_seconds:Number($('duration').value)});dirty=false};
 })();
 </script></body></html>

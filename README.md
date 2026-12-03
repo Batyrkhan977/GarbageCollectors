@@ -1,4 +1,8 @@
-# Garbage Collectors — Competition v3
+# Garbage Collectors — Tournament Edition
+
+**New:** Queue multiple games with separate maps, modes, teams and participants, a 30-second automatic intermission, unchanged bot WebSocket connections, and a tournament scoreboard beside the board. **Start with [TOURNAMENT_GUIDE.md](TOURNAMENT_GUIDE.md)** for the teacher setup, student protocol, scoring, and deployment instructions.
+
+# Garbage Collectors — Competition v4 (connection fix)
 
 A classroom WebSocket competition on a 5–20 by 5–20 map. Teacher controls are protected by `ADMIN_PASSWORD`; student messages never contain wall coordinates or map contents.
 
@@ -130,3 +134,7 @@ block movement.
 **Hosting note:** Render's free instances may sleep, clearing in-memory game
 state and unsaved custom maps. Save custom map configurations externally if
 persistence between server restarts is required.
+
+## v4 connection fix
+
+Fixed an undefined `self` reference in the `/play` welcome message. That exception could abruptly terminate newly joined WebSocket connections, producing `no close frame received or sent` in Python clients. The server now sends `game.width` and `game.height`. Redeploy `server.py` to Render to apply the fix.

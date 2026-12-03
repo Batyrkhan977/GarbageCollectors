@@ -107,6 +107,19 @@ class Competition:
         self.tick = 0
         self.spawn_elapsed = 0.0
         self.spawn_count = 0
+        self.round_tick = 0
+        self.tournament_games = []
+        self.tournament_phase = 'idle'  # idle, playing, intermission, completed
+        self.tournament_index = -1
+        self.tournament_results = []
+        self.tournament_points = {i:0 for i in range(1,5)}
+        self.tournament_wins = {i:0 for i in range(1,5)}
+        self.tournament_collected = {i:0 for i in range(1,5)}
+        self.tournament_selected = set()
+        self.tournament_red = set()
+        self.tournament_wait_seconds = 0.0
+        self.tournament_paused = False
+        self.tournament_round_id = 0
         self.participants: dict[str, Participant] = {}
         self.connections: dict[Any, str] = {}
         self.viewers: set[Any] = set()
@@ -192,8 +205,10 @@ class Competition:
             p.last_id = p.id
 
     def join(self, ws, msg):
-        if self.running or self.finished or self.tick > 0 or self.turn_order:
-            raise ValueError('Joining is only allowed before a round starts; ask the manager to reset')
+        if self.tournament_phase not in ('idle', 'completed') and not msg.get('resume_token'):
+            raise ValueError('Tournament has started; only registered bots may reconnect')
+        if self.tournament_phase == 'completed':
+            raise ValueError('Tournament finished; ask the manager to clear the tournament')
         role = msg.get('role', 'bot')
         if role not in ('bot', 'human'):
             raise ValueError('role must be bot or human')
@@ -207,14 +222,20 @@ class Competition:
                 if p.kind == 'student' and hmac.compare_digest(p.token, token):
                     if p.connected or p.name != name:
                         raise ValueError('Token belongs to an active or differently named bot')
-                    p.id = self._unused_id()
+                    p.id = p.last_id if self.tournament_phase != 'idle' else self._unused_id()
                     p.last_id = p.id
                     p.connected = True
                     p.pending = 'none'
-                    p.x, p.y = self.start_positions[p.id-1]
+                    if (self.tournament_phase == 'playing' and p.id in self.tournament_selected
+                        and (self.mode != 'time_attack' or p.uid == self.current_uid)):
+                        p.x, p.y = self.start_positions[p.id-1]
+                    else:
+                        p.x, p.y = -1, -1
                     self.connections[ws] = p.uid
                     return p
             raise ValueError('Invalid resume_token; start a new round or remove your stale token')
+        if self.running or self.finished or self.tick > 0 or self.turn_order:
+            raise ValueError('Joining is allowed only before a standalone game starts')
         if any(p.name.casefold() == name.casefold() for p in self.participants.values()):
             raise ValueError('Name already used in this round; reconnect using your resume_token')
         pid = self._unused_id()
@@ -235,7 +256,8 @@ class Competition:
             p.pending = 'none'
             p.x = p.y = -1
             p.last_id = p.id
-            p.id = None  # Released immediately; next participant receives least unused ID.
+            if self.tournament_phase == 'idle':
+                p.id = None  # Released outside tournaments, reused by next entrant.
             if self.mode == 'time_attack' and self.running and uid == self.current_uid:
                 p.trial_status = 'disconnected'
                 self._next_trial()
@@ -254,6 +276,7 @@ class Competition:
         self.tick = 0
         self.spawn_elapsed = 0.0
         self.spawn_count = 0
+        self.round_tick = 0
         self.garbage = set(self.initial_garbage)
         self.participants.clear()
         self.connections.clear()
@@ -266,8 +289,8 @@ class Competition:
     def start(self):
         if self.finished:
             raise ValueError('Round finished; reset to play again')
-        if not self.running and self.tick == 0 and not self.turn_order:
-            roster = self._active()
+        if not self.running and self.round_tick == 0 and not self.turn_order:
+            roster = [p for p in self._active() if self.tournament_phase != 'playing' or p.id in self.tournament_selected]
             if self.mode == '2v2' and len(roster) != 4:
                 raise ValueError('2v2 requires exactly four connected players')
             if self.mode == 'time_attack':
@@ -282,7 +305,7 @@ class Competition:
             elif self.mode == '2v2':
                 # Stable and unambiguous: slots 1+3 red, 2+4 blue.
                 for p in roster:
-                    p.team = 'red' if p.id % 2 else 'blue'
+                    p.team = ('red' if p.id in self.tournament_red else 'blue') if self.tournament_phase == 'playing' else ('red' if p.id % 2 else 'blue')
                     p.color = '#ff6b6b' if p.team == 'red' else '#668cff'
         self.running = True
 
@@ -316,6 +339,7 @@ class Competition:
         if not self.running:
             return
         self.tick += 1
+        self.round_tick += 1
         self._sanitize_ids()
         if self.mode == 'time_attack':
             uid = self.current_uid
@@ -330,7 +354,7 @@ class Competition:
             self.trial_ticks += 1
             movers = [p]
         else:
-            movers = self._active()
+            movers = [p for p in self._active() if self.tournament_phase != 'playing' or p.id in self.tournament_selected]
             if movers:
                 offset = self.tick % len(movers)
                 movers = movers[offset:] + movers[:offset]
@@ -355,11 +379,15 @@ class Competition:
                 p.finish_ticks = self.trial_ticks
                 p.trial_status = 'finished'
                 self._next_trial()
+            elif self.tournament_phase == 'playing' and self.trial_ticks >= self.duration_seconds * self.tps:
+                p = self.participants[self.current_uid]
+                p.trial_status = 'timed_out'
+                self._next_trial()
             return
         # An integer tick deadline is the single source of truth. Crossing one
         # spawn interval schedules exactly ONE new garbage piece (never two).
         # ceil avoids spawning early when the interval isn't a whole tick.
-        if self.tick >= math.ceil((self.spawn_count + 1) * self.spawn_seconds * self.tps):
+        if self.round_tick >= math.ceil((self.spawn_count + 1) * self.spawn_seconds * self.tps):
             self.spawn_count += 1
             if len(self.garbage) < self.max_garbage:
                 occupied = {(p.x, p.y) for p in self._active()}
@@ -368,7 +396,7 @@ class Competition:
                               and (x, y) not in occupied]
                 if candidates:
                     self.garbage.add(self.rng.choice(candidates))
-        if self.tick >= self.duration_seconds * self.tps:
+        if self.round_tick >= self.duration_seconds * self.tps:
             self.running = False
             self.finished = True
 
@@ -381,10 +409,10 @@ class Competition:
             ranking = sorted(self.participants.values(),key=lambda p:(-p.score,p.idle_ticks,p.name.casefold()))
         teams = {team:sum(p.score for p in self.participants.values() if p.team==team)
                  for team in ('red','blue')}
-        return {'type':'state','tick':self.tick,'tick_ms':round(1000/self.tps),
+        return {'type':'state','tick':self.tick,'game_tick':self.round_tick,'game_id':self.tournament_round_id,'tick_ms':round(1000/self.tps),
                 'running':self.running,'finished':self.finished,'mode':self.mode,
                 'duration_seconds':self.duration_seconds,
-                'remaining_seconds':max(0, round(self.duration_seconds-self.tick/self.tps, 2)) if self.mode!='time_attack' else None,
+                'remaining_seconds':max(0, round(self.duration_seconds-self.round_tick/self.tps, 2)) if self.mode!='time_attack' else None,
                 'width':self.width,'height':self.height,'teams':teams,
                 'turn_order':[{'name':self.participants[uid].name,'uid':uid} for uid in self.turn_order],
                 'active_turn':self.current_uid if self.mode=='time_attack' and not self.finished else None,
@@ -397,15 +425,214 @@ class Competition:
                                 'idle_ticks':p.idle_ticks,'kind':p.kind,'connected':p.connected,
                                 'team':p.team,'color':p.color,'last_id':p.last_id,'finish_ticks':p.finish_ticks,'trial_status':p.trial_status}
                                for p in ranking],
-                'garbage':[list(c) for c in sorted(self.garbage)],'remaining':len(self.garbage)}
+                'garbage':[list(c) for c in sorted(self.garbage)],'remaining':len(self.garbage),
+                'tournament':self.tournament_state()}
 
     def admin_state(self):
         return {**self.public_state(),'type':'admin_state','map':self.map_text,
                 'start_positions':[list(x) for x in self.start_positions],
                 'tps':self.tps,'spawn_seconds':self.spawn_seconds,
-                'max_garbage':self.max_garbage,'random_bots':self.random_bots}
+                'max_garbage':self.max_garbage,'random_bots':self.random_bots,
+                'tournament_games':self.tournament_games}
+
+    def tournament_state(self):
+        roster = {p.id if p.id is not None else p.last_id:p for p in self.participants.values() if p.kind=='student'}
+        standings = []
+        for pid in range(1,5):
+            p = roster.get(pid)
+            standings.append({'player_id':pid, 'name':p.name if p else f'Player {pid}',
+                              'connected':bool(p and p.connected), 'color':p.color if p else '',
+                              'points':self.tournament_points[pid], 'wins':self.tournament_wins[pid],
+                              'garbage':self.tournament_collected[pid]})
+        standings.sort(key=lambda r:(-r['points'],-r['wins'],-r['garbage'],r['player_id']))
+        nxt = None
+        if self.tournament_phase == 'intermission' and self.tournament_index+1 < len(self.tournament_games):
+            nxt = self.tournament_games[self.tournament_index+1]
+        elif self.tournament_phase == 'idle' and self.tournament_games:
+            nxt = self.tournament_games[0]
+        current = self.tournament_games[self.tournament_index] if 0<=self.tournament_index<len(self.tournament_games) else None
+        def brief(g):
+            return {'name':g['name'],'mode':g['mode'],'duration_seconds':g['duration_seconds'],
+                    'players':g['players'], 'red':g.get('red',[]),'blue':g.get('blue',[]),
+                    'width':len(g['map'].splitlines()[0]), 'height':len(g['map'].splitlines())}
+        return {'phase':self.tournament_phase, 'game_number':self.tournament_index+1 if self.tournament_index>=0 else 0,
+                'total_games':len(self.tournament_games),'current':brief(current) if current else None,
+                'next':brief(nxt) if nxt else None, 'intermission_seconds':round(self.tournament_wait_seconds,1),
+                'paused':self.tournament_paused, 'selected_players':sorted(self.tournament_selected),
+                'standings':standings, 'results':self.tournament_results,
+                'schedule':[brief(g) for g in self.tournament_games]}
+
+    def set_tournament(self, games):
+        if self.tournament_phase not in ('idle','completed'):
+            raise ValueError('Cancel the active tournament before changing its schedule')
+        if self.running:
+            raise ValueError('Stop the standalone game first')
+        if not isinstance(games,list) or not 1<=len(games)<=30:
+            raise ValueError('Tournament must contain between 1 and 30 games')
+        validated=[]
+        for index,g in enumerate(games,1):
+            if not isinstance(g,dict):raise ValueError(f'Game {index}: invalid game data')
+            name = g.get('name',f'Game {index}')
+            if not isinstance(name,str) or not 1<=len(name.strip())<=45:
+                raise ValueError(f'Game {index}: name must contain 1–45 characters')
+            mode=g.get('mode')
+            if mode not in ('ffa','2v2','time_attack'):
+                raise ValueError(f'Game {index}: invalid mode')
+            ids=g.get('players')
+            if not isinstance(ids,list) or any(type(i) is not int or i not in range(1,5) for i in ids) or len(ids)!=len(set(ids)):
+                raise ValueError(f'Game {index}: player numbers must be unique values from 1 to 4')
+            if mode=='2v2' and set(ids)!={1,2,3,4}:
+                raise ValueError(f'Game {index}: 2v2 requires all four players')
+            if mode!='2v2' and len(ids) not in (2,4):
+                raise ValueError(f'Game {index}: choose 2 or 4 players')
+            red=g.get('red',[])
+            if mode=='2v2':
+                if not isinstance(red,list) or len(red)!=2 or any(type(i) is not int for i in red) or len(set(red))!=2 or not set(red)<=set(ids):
+                    raise ValueError(f'Game {index}: select exactly two red-team player numbers')
+            else:
+                red=[]
+            duration=g.get('duration_seconds',120)
+            tps=g.get('tps',5)
+            spawn=g.get('spawn_seconds',2)
+            cap=g.get('max_garbage',32)
+            if type(duration) is not int or not 1<=duration<=86400:
+                raise ValueError(f'Game {index}: duration must be 1–86400 seconds')
+            if type(tps) is not int or not 1<=tps<=50:
+                raise ValueError(f'Game {index}: tick rate must be 1–50')
+            if type(cap) is not int or not 1<=cap<=50:
+                raise ValueError(f'Game {index}: maximum garbage must be 1–50')
+            if isinstance(spawn,bool) or not isinstance(spawn,(int,float)) or not math.isfinite(spawn) or not 0.2<=spawn<=120:
+                raise ValueError(f'Game {index}: spawn interval must be 0.2–120 seconds')
+            raw_map,walls,garbage=validate_map(g.get('map'))
+            if len(garbage)>cap or (mode=='time_attack' and not garbage):
+                raise ValueError(f'Game {index}: invalid starting garbage count')
+            positions=g.get('start_positions')
+            self._validate_positions(positions,walls,garbage,*self._size(raw_map))
+            red=sorted(red)
+            validated.append({'name':name.strip(),'mode':mode,'players':sorted(ids), 'red':red,
+                              'blue':sorted(set(ids)-set(red)) if mode=='2v2' else [],
+                              'duration_seconds':duration,'tps':tps,'spawn_seconds':float(spawn),
+                              'max_garbage':cap,'map':raw_map,'start_positions':[list(p) for p in positions]})
+        self.tournament_games=validated
+        self.finished=False
+        self.tournament_phase='idle'
+        self.tournament_index=-1
+        self.tournament_results=[]
+        self.tournament_points={i:0 for i in range(1,5)}
+        self.tournament_wins={i:0 for i in range(1,5)}
+        self.tournament_collected={i:0 for i in range(1,5)}
+        self.tournament_wait_seconds=0.0
+        self.tournament_paused=False
+
+    def start_tournament(self):
+        if self.tournament_phase!='idle' or not self.tournament_games:
+            raise ValueError('Save a tournament schedule before starting')
+        roster=self._active()
+        if len(roster)!=4 or any(p.kind!='student' for p in roster):
+            raise ValueError('All four students must connect (no built-in random bots) before starting')
+        if self.running:
+            raise ValueError('Stop the standalone game before starting the tournament')
+        self.tournament_points={i:0 for i in range(1,5)}
+        self.tournament_wins={i:0 for i in range(1,5)}
+        self.tournament_collected={i:0 for i in range(1,5)}
+        self.tournament_results=[]
+        self.tournament_index=0
+        self._launch_tournament_game()
+
+    def _launch_tournament_game(self):
+        g=self.tournament_games[self.tournament_index]
+        self.map_text,self.walls,self.initial_garbage=validate_map(g['map'])
+        self.width,self.height=self._size(self.map_text)
+        self.start_positions=[tuple(p) for p in g['start_positions']]
+        self.tps=g['tps'];self.max_garbage=g['max_garbage']
+        self.spawn_seconds=g['spawn_seconds'];self.duration_seconds=g['duration_seconds']
+        self.mode=g['mode'];self.garbage=set(self.initial_garbage)
+        self.tournament_selected=set(g['players'])
+        self.tournament_red=set(g['red'])
+        self.tournament_phase='playing';self.tournament_paused=False
+        self.finished=False;self.running=False;self.round_tick=0
+        self.spawn_count=0;self.spawn_elapsed=0.0
+        self.turn_order=[];self.turn_index=-1;self.trial_ticks=0
+        self.tournament_round_id+=1
+        for p,color in zip(self._active(),self.rng.sample(PLAYER_COLORS,len(self._active()))):
+            p.color=color
+        for p in self.participants.values():
+            p.score=0;p.idle_ticks=0;p.pending='none';p.team=None
+            p.finish_ticks=None;p.trial_status='waiting'
+            p.x,p.y=(-1,-1)
+            if p.id in self.tournament_selected and p.connected:
+                p.x,p.y=self.start_positions[p.id-1]
+        # run existing mode initialization while preserving student connections.
+        self.start()
+
+    def finish_tournament_game(self):
+        if self.tournament_phase!='playing' or not self.finished:
+            return
+        g=self.tournament_games[self.tournament_index]
+        ids=g['players']
+        roster={p.id:p for p in self.participants.values() if p.id in ids}
+        awarded={pid:0 for pid in ids}
+        scores={pid:roster[pid].score if pid in roster else 0 for pid in ids}
+        if g['mode']=='2v2':
+            red_score=sum(scores[i] for i in g['red'])
+            blue_score=sum(scores[i] for i in g['blue'])
+            for pid in ids:
+                awarded[pid]=(1 if red_score==blue_score else
+                              3 if (pid in g['red'])==(red_score>blue_score) else 0)
+        else:
+            def key(pid):
+                p=roster.get(pid)
+                if g['mode']=='time_attack':
+                    return (p.finish_ticks is None if p else True,
+                            p.finish_ticks if p and p.finish_ticks is not None else float('inf'),
+                            p.idle_ticks if p else float('inf'),pid)
+                return (-scores[pid],p.idle_ticks if p else float('inf'),pid)
+            ranked=sorted(ids,key=key)
+            if len(ids)==2:
+                a,b=ranked
+                if g['mode']=='time_attack':
+                    tie=(roster[a].finish_ticks if a in roster else None)==(roster[b].finish_ticks if b in roster else None)
+                else:tie=scores[a]==scores[b]
+                if tie:awarded[a]=awarded[b]=1
+                else:awarded[a]=3;awarded[b]=0
+            else:
+                for rank,pid in enumerate(ranked):awarded[pid]=3-rank
+        for pid,points in awarded.items():
+            self.tournament_points[pid]+=points
+            self.tournament_collected[pid]+=scores[pid]
+            if points==3:self.tournament_wins[pid]+=1
+        self.tournament_results.append({'game_number':self.tournament_index+1,'name':g['name'],
+            'mode':g['mode'],'scores':scores,'points':awarded,'red':g['red'],'blue':g['blue']})
+        if self.tournament_index+1==len(self.tournament_games):
+            self.tournament_phase='completed';self.running=False
+        else:
+            self.tournament_phase='intermission'
+            self.tournament_wait_seconds=30.0
+            self.running=False
+        for p in self.participants.values():p.pending='none'
+
+    def advance_intermission(self,elapsed):
+        if self.tournament_phase!='intermission' or self.tournament_paused:return
+        self.tournament_wait_seconds=max(0,self.tournament_wait_seconds-elapsed)
+        self.tick+=1   # refresh spectators and bots during the countdown
+        if self.tournament_wait_seconds<=0:
+            self.tournament_index+=1
+            self._launch_tournament_game()
+
+    def cancel_tournament(self):
+        self.running=False;self.finished=False
+        self.tournament_phase='idle';self.tournament_index=-1
+        self.tournament_selected=set();self.tournament_red=set()
+        self.tournament_wait_seconds=0;self.tournament_paused=False
+        self.tick=0;self.round_tick=0
+        self.turn_order=[];self.turn_index=-1
+        for p in self.participants.values():
+            p.score=0;p.idle_ticks=0;p.pending='none';p.team=None
+            p.x,p.y=self.start_positions[p.id-1] if p.connected and p.id else (-1,-1)
 
     def configure(self, data):
+        if self.tournament_phase not in ('idle','completed'):
+            raise ValueError('Cancel tournament before changing standalone settings')
         if self.running:
             raise ValueError('Pause the game before changing settings')
         tps = data.get('tps',self.tps)
@@ -524,20 +751,39 @@ async def main():
                         msg=json.loads(raw)
                         if not isinstance(msg,dict): raise ValueError('Expected JSON object')
                         action=msg.get('type')
-                        if action=='start': game.start()
+                        if action=='start':
+                            if game.tournament_phase != 'idle':
+                                raise ValueError('Use tournament controls during a tournament')
+                            game.start()
                         elif action=='pause':
+                            if game.tournament_phase != 'idle':raise ValueError('Use tournament pause')
                             game.running=False
                             for p in game.participants.values():p.pending='none'
                         elif action=='reset':
+                            if game.tournament_phase != 'idle':
+                                raise ValueError('Use Cancel tournament to keep bots connected')
                             await close_players()
                             game.reset()
                         elif action=='configure':
+                            if game.tournament_phase != 'idle':
+                                raise ValueError('Use tournament controls during tournament')
                             # Validate without mutating game or disconnecting students first.
                             # A temporary clone checks ranges, map and coordinates.
                             test=Competition(args.map)
                             test.configure(msg)
                             await close_players()
                             game.configure(msg)
+                        elif action=='tournament_set': game.set_tournament(msg.get('games'))
+                        elif action=='tournament_start': game.start_tournament()
+                        elif action=='tournament_cancel': game.cancel_tournament()
+                        elif action=='tournament_pause':
+                            if game.tournament_phase not in ('playing','intermission'):raise ValueError('No active tournament')
+                            game.tournament_paused=True
+                            game.running=False
+                        elif action=='tournament_resume':
+                            if game.tournament_phase not in ('playing','intermission'):raise ValueError('No active tournament')
+                            game.tournament_paused=False
+                            if game.tournament_phase=='playing':game.running=True
                         elif action=='skip_trial':
                             if game.mode!='time_attack' or not game.turn_order or game.finished:
                                 raise ValueError('No active Time Attack trial')
@@ -586,18 +832,30 @@ async def main():
     async def clock():
         loop=asyncio.get_running_loop()
         next_tick=None
+        last_countdown=loop.time()
         while True:
+            if game.tournament_phase=='intermission':
+                next_tick=None
+                await asyncio.sleep(.2)
+                now=loop.time()
+                game.advance_intermission(now-last_countdown)
+                last_countdown=now
+                await sync()
+                continue
             if not game.running:
                 next_tick=None
+                last_countdown=loop.time()
                 await asyncio.sleep(.05)
                 continue
             interval=1/game.tps
-            if next_tick is None: next_tick=loop.time()+interval
+            if next_tick is None:next_tick=loop.time()+interval
             await asyncio.sleep(max(0,next_tick-loop.time()))
             game.advance()
+            if game.tournament_phase=='playing' and game.finished:
+                game.finish_tournament_game()
             await sync()
             next_tick+=interval
-            if next_tick<loop.time(): next_tick=loop.time()+interval
+            if next_tick<loop.time():next_tick=loop.time()+interval
 
     async with serve(handle,args.host,args.port,process_request=make_http_handler(),max_size=32768,ping_interval=20,ping_timeout=20):
         LOG.info('Serving http://%s:%d; WebSockets: /play /watch /admin-ws',args.host,args.port)
